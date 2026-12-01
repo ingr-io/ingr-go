@@ -3,7 +3,8 @@ package ingr
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"reflect"
@@ -39,8 +40,8 @@ type Decoder struct {
 	useNumber       bool
 	disallowUnknown bool
 
-	lineNum     int    // 1-based line number of last consumed line
-	offset      int64  // approximate byte offset
+	lineNum     int     // 1-based line number of last consumed line
+	offset      int64   // approximate byte offset
 	peeked      *string // buffered look-ahead line (not yet consumed)
 	done        bool    // true once footer is reached or stream exhausted
 	recordCount int     // records decoded so far (including commented-out)
@@ -152,7 +153,7 @@ func (d *Decoder) Decode(v any) error {
 	// Special case: *[]map[string]any → decode ALL remaining records.
 	if v != nil {
 		rv := reflect.ValueOf(v)
-		if rv.Kind() == reflect.Ptr && !rv.IsNil() &&
+		if rv.Kind() == reflect.Pointer && !rv.IsNil() &&
 			rv.Elem().Kind() == reflect.Slice {
 			elemType := rv.Elem().Type().Elem()
 			if elemType.Kind() == reflect.Map &&
@@ -256,7 +257,7 @@ func (d *Decoder) decodeSingle(v any) error {
 
 	// Consume optional record delimiter.
 	if pk, pkErr := d.peekLine(); pkErr == nil && isDelimiter(pk) {
-		d.readLine() // discard delimiter
+		d.consumePeekedLine() // discard the buffered delimiter
 	}
 
 	// nil target → skip.
@@ -273,7 +274,7 @@ func (d *Decoder) decodeSingle(v any) error {
 
 func (d *Decoder) decodeRecord(v any, values [][]byte, lineNums []int) error {
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fmt.Errorf("ingr: Decode requires a non-nil pointer, got %T", v)
 	}
 
@@ -346,8 +347,8 @@ func (d *Decoder) decodeIntoField(field reflect.Value, data []byte, colName stri
 
 	// ingr.Number field — store the literal.
 	if field.Type() == numberType {
-		var n json.Number
-		if err := json.Unmarshal(data, &n); err != nil {
+		var n jsonv1.Number
+		if err := jsonv1.Unmarshal(data, &n); err != nil {
 			return &UnmarshalTypeError{
 				Value: string(data), Type: field.Type(),
 				Line: lineNum, Field: colName,
@@ -374,9 +375,9 @@ func (d *Decoder) decodeIntoField(field reflect.Value, data []byte, colName stri
 		return nil
 	}
 
-	// Default: use encoding/json.Unmarshal into the concrete type.
+	// Default: use encoding/json/v2.Unmarshal into the concrete type.
 	ptr := reflect.New(field.Type())
-	if err := json.Unmarshal(data, ptr.Interface()); err != nil {
+	if err := json.Unmarshal(data, ptr.Interface(), jsonv1.DefaultOptionsV1()); err != nil {
 		return &UnmarshalTypeError{
 			Value: string(data), Type: field.Type(),
 			Line: lineNum, Field: colName,
@@ -423,7 +424,7 @@ func buildFieldMap(t reflect.Type) map[string]int {
 // parseJSONValue unmarshals a single-line JSON value into an any.
 // When UseNumber is active, json.Number values are converted to ingr.Number.
 func (d *Decoder) parseJSONValue(data []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonv1.NewDecoder(bytes.NewReader(data))
 	if d.useNumber {
 		dec.UseNumber()
 	}
@@ -440,7 +441,7 @@ func (d *Decoder) parseJSONValue(data []byte) (any, error) {
 // convertNumbers recursively replaces json.Number with ingr.Number.
 func convertNumbers(v any) any {
 	switch val := v.(type) {
-	case json.Number:
+	case jsonv1.Number:
 		return Number(val.String())
 	case map[string]any:
 		for k, inner := range val {
@@ -465,11 +466,7 @@ func convertNumbers(v any) any {
 // first. It increments lineNum and offset.
 func (d *Decoder) readLine() (string, error) {
 	if d.peeked != nil {
-		line := *d.peeked
-		d.peeked = nil
-		d.lineNum++
-		d.offset += int64(len(line)) + 1
-		return line, nil
+		return d.consumePeekedLine(), nil
 	}
 	if d.scanner.Scan() {
 		d.lineNum++
@@ -481,6 +478,16 @@ func (d *Decoder) readLine() (string, error) {
 		return "", err
 	}
 	return "", io.EOF
+}
+
+// consumePeekedLine consumes a line already returned by a successful peekLine.
+// It does not read the scanner, so consuming this buffered line cannot fail.
+func (d *Decoder) consumePeekedLine() string {
+	line := *d.peeked
+	d.peeked = nil
+	d.lineNum++
+	d.offset += int64(len(line)) + 1
+	return line
 }
 
 // peekLine reads the next line without consuming it.
@@ -515,7 +522,7 @@ func (d *Decoder) readFooter() error {
 	if !isFooterCountLine(line) {
 		return nil
 	}
-	d.readLine() // consume footer count line
+	d.consumePeekedLine() // consume the buffered footer count line
 
 	count := parseFooterCount(line)
 	d.footerCount = count
@@ -535,7 +542,7 @@ func (d *Decoder) readFooter() error {
 		if !strings.HasPrefix(pk, "#") {
 			break
 		}
-		d.readLine()
+		d.consumePeekedLine()
 	}
 	return nil
 }
@@ -629,9 +636,10 @@ func stripInlineComment(line string) string {
 				inString = false
 			}
 		} else {
-			if ch == '"' {
+			switch ch {
+			case '"':
 				inString = true
-			} else if ch == '#' {
+			case '#':
 				return strings.TrimRight(line[:i], " \t")
 			}
 		}

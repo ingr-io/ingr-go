@@ -71,7 +71,9 @@ func TestWriteRecordsFullOutput(t *testing.T) {
 	w := &bytes.Buffer{}
 	rw := NewRecordsWriter(w)
 	cols := []ColDef{{Name: "$ID"}, {Name: "name"}, {Name: "active"}}
-	rw.WriteHeader("people", cols)
+	if _, err := rw.WriteHeader("people", cols); err != nil {
+		t.Fatalf("WriteHeader: %v", err)
+	}
 
 	r1 := NewMapRecordEntry("alice", map[string]any{"name": "Alice Smith", "active": true})
 	r2 := NewMapRecordEntry("bob", map[string]any{"name": "Bob Jones", "active": false})
@@ -101,11 +103,17 @@ func TestWriteRecordsWithDelimiter(t *testing.T) {
 	w := &bytes.Buffer{}
 	rw := NewRecordsWriter(w)
 	cols := []ColDef{{Name: "$ID"}, {Name: "v"}}
-	rw.WriteHeader("x", cols)
+	if _, err := rw.WriteHeader("x", cols); err != nil {
+		t.Fatalf("WriteHeader: %v", err)
+	}
 
 	r := NewMapRecordEntry("1", map[string]any{"v": 42})
-	rw.WriteRecords(1, r)
-	rw.Close()
+	if _, err := rw.WriteRecords(1, r); err != nil {
+		t.Fatalf("WriteRecords: %v", err)
+	}
+	if err := rw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 
 	out := w.String()
 	if !strings.Contains(out, "#-\n") {
@@ -125,11 +133,17 @@ func TestFooterSingularPlural(t *testing.T) {
 	} {
 		w := &bytes.Buffer{}
 		rw := NewRecordsWriter(w)
-		rw.WriteHeader("x", cols)
-		for i := 0; i < tc.records; i++ {
-			rw.WriteRecords(0, NewMapRecordEntry(i, map[string]any{}))
+		if _, err := rw.WriteHeader("x", cols); err != nil {
+			t.Fatalf("WriteHeader: %v", err)
 		}
-		rw.Close()
+		for i := 0; i < tc.records; i++ {
+			if _, err := rw.WriteRecords(0, NewMapRecordEntry(i, map[string]any{})); err != nil {
+				t.Fatalf("WriteRecords: %v", err)
+			}
+		}
+		if err := rw.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
 		out := w.String()
 		if !strings.Contains(out, tc.want) {
 			t.Errorf("records=%d: want footer %q in:\n%s", tc.records, tc.want, out)

@@ -18,12 +18,6 @@ func join(lines ...string) string {
 	return strings.Join(lines, "\n")
 }
 
-// joinNL is like join but adds a trailing newline — used to test the
-// "parsers must accept with or without trailing newline" requirement.
-func joinNL(lines ...string) string {
-	return strings.Join(lines, "\n") + "\n"
-}
-
 // ---------------------------------------------------------------------------
 // Test structs
 // ---------------------------------------------------------------------------
@@ -871,10 +865,10 @@ func TestFooterCountRegex(t *testing.T) {
 		{"# 2 records", true},
 		{"# 100 records", true},
 		{"# 0 records", true},
-		{"#1 record", true},   // \s* allows zero spaces
+		{"#1 record", true}, // \s* allows zero spaces
 		{"#  5  records", true},
-		{"# records", false},  // no number
-		{"# 1record", false},  // no space between number and "record"
+		{"# records", false}, // no number
+		{"# 1record", false}, // no space between number and "record"
 		{"#-5", false},
 		{`"# 1 record"`, false},
 	}
