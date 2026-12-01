@@ -3,7 +3,8 @@ package ingr
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"reflect"
@@ -39,8 +40,8 @@ type Decoder struct {
 	useNumber       bool
 	disallowUnknown bool
 
-	lineNum     int    // 1-based line number of last consumed line
-	offset      int64  // approximate byte offset
+	lineNum     int     // 1-based line number of last consumed line
+	offset      int64   // approximate byte offset
 	peeked      *string // buffered look-ahead line (not yet consumed)
 	done        bool    // true once footer is reached or stream exhausted
 	recordCount int     // records decoded so far (including commented-out)
@@ -346,8 +347,8 @@ func (d *Decoder) decodeIntoField(field reflect.Value, data []byte, colName stri
 
 	// ingr.Number field — store the literal.
 	if field.Type() == numberType {
-		var n json.Number
-		if err := json.Unmarshal(data, &n); err != nil {
+		var n jsonv1.Number
+		if err := jsonv1.Unmarshal(data, &n); err != nil {
 			return &UnmarshalTypeError{
 				Value: string(data), Type: field.Type(),
 				Line: lineNum, Field: colName,
@@ -374,9 +375,9 @@ func (d *Decoder) decodeIntoField(field reflect.Value, data []byte, colName stri
 		return nil
 	}
 
-	// Default: use encoding/json.Unmarshal into the concrete type.
+	// Default: use encoding/json/v2.Unmarshal into the concrete type.
 	ptr := reflect.New(field.Type())
-	if err := json.Unmarshal(data, ptr.Interface()); err != nil {
+	if err := json.Unmarshal(data, ptr.Interface(), jsonv1.DefaultOptionsV1()); err != nil {
 		return &UnmarshalTypeError{
 			Value: string(data), Type: field.Type(),
 			Line: lineNum, Field: colName,
@@ -423,7 +424,7 @@ func buildFieldMap(t reflect.Type) map[string]int {
 // parseJSONValue unmarshals a single-line JSON value into an any.
 // When UseNumber is active, json.Number values are converted to ingr.Number.
 func (d *Decoder) parseJSONValue(data []byte) (any, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonv1.NewDecoder(bytes.NewReader(data))
 	if d.useNumber {
 		dec.UseNumber()
 	}
@@ -440,7 +441,7 @@ func (d *Decoder) parseJSONValue(data []byte) (any, error) {
 // convertNumbers recursively replaces json.Number with ingr.Number.
 func convertNumbers(v any) any {
 	switch val := v.(type) {
-	case json.Number:
+	case jsonv1.Number:
 		return Number(val.String())
 	case map[string]any:
 		for k, inner := range val {

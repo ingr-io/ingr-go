@@ -2,7 +2,8 @@ package ingr
 
 import (
 	"crypto/sha256"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"hash"
 	"io"
@@ -110,7 +111,7 @@ func (rw *recordsWriter) WriteRecords(recordsDelimiter int, records ...Record) (
 
 	for _, r := range records {
 		for _, c := range rw.cols {
-			val, jsonErr := json.Marshal(r.GetValue(c.Name))
+			val, jsonErr := json.Marshal(r.GetValue(c.Name), jsonv1.DefaultOptionsV1())
 			if jsonErr != nil {
 				return n, fmt.Errorf("failed to marshal value for column %q: %w", c.Name, jsonErr)
 			}
