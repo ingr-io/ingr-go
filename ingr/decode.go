@@ -153,7 +153,7 @@ func (d *Decoder) Decode(v any) error {
 	// Special case: *[]map[string]any → decode ALL remaining records.
 	if v != nil {
 		rv := reflect.ValueOf(v)
-		if rv.Kind() == reflect.Ptr && !rv.IsNil() &&
+		if rv.Kind() == reflect.Pointer && !rv.IsNil() &&
 			rv.Elem().Kind() == reflect.Slice {
 			elemType := rv.Elem().Type().Elem()
 			if elemType.Kind() == reflect.Map &&
@@ -257,7 +257,7 @@ func (d *Decoder) decodeSingle(v any) error {
 
 	// Consume optional record delimiter.
 	if pk, pkErr := d.peekLine(); pkErr == nil && isDelimiter(pk) {
-		d.readLine() // discard delimiter
+		d.consumePeekedLine() // discard the buffered delimiter
 	}
 
 	// nil target → skip.
@@ -274,7 +274,7 @@ func (d *Decoder) decodeSingle(v any) error {
 
 func (d *Decoder) decodeRecord(v any, values [][]byte, lineNums []int) error {
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fmt.Errorf("ingr: Decode requires a non-nil pointer, got %T", v)
 	}
 
@@ -466,11 +466,7 @@ func convertNumbers(v any) any {
 // first. It increments lineNum and offset.
 func (d *Decoder) readLine() (string, error) {
 	if d.peeked != nil {
-		line := *d.peeked
-		d.peeked = nil
-		d.lineNum++
-		d.offset += int64(len(line)) + 1
-		return line, nil
+		return d.consumePeekedLine(), nil
 	}
 	if d.scanner.Scan() {
 		d.lineNum++
@@ -482,6 +478,16 @@ func (d *Decoder) readLine() (string, error) {
 		return "", err
 	}
 	return "", io.EOF
+}
+
+// consumePeekedLine consumes a line already returned by a successful peekLine.
+// It does not read the scanner, so consuming this buffered line cannot fail.
+func (d *Decoder) consumePeekedLine() string {
+	line := *d.peeked
+	d.peeked = nil
+	d.lineNum++
+	d.offset += int64(len(line)) + 1
+	return line
 }
 
 // peekLine reads the next line without consuming it.
@@ -516,7 +522,7 @@ func (d *Decoder) readFooter() error {
 	if !isFooterCountLine(line) {
 		return nil
 	}
-	d.readLine() // consume footer count line
+	d.consumePeekedLine() // consume the buffered footer count line
 
 	count := parseFooterCount(line)
 	d.footerCount = count
@@ -536,7 +542,7 @@ func (d *Decoder) readFooter() error {
 		if !strings.HasPrefix(pk, "#") {
 			break
 		}
-		d.readLine()
+		d.consumePeekedLine()
 	}
 	return nil
 }
@@ -630,9 +636,10 @@ func stripInlineComment(line string) string {
 				inString = false
 			}
 		} else {
-			if ch == '"' {
+			switch ch {
+			case '"':
 				inString = true
-			} else if ch == '#' {
+			case '#':
 				return strings.TrimRight(line[:i], " \t")
 			}
 		}
